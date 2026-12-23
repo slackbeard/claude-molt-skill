@@ -4,5 +4,7 @@
 !/.gitignore
 !/.gitattributes
 !/skills/
+!/README.md
+!/assets/
 __pycache__/
 *.pyc

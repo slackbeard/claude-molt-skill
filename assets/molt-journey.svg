@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300" width="800" height="300" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>An agent molts, visits another machine without the project, and brings its findings home</title>
+  <!-- One 12 s loop. Every animation shares dur and begin, so timing lives in keyTimes only. -->
+  <rect x="1" y="1" width="798" height="298" rx="16" fill="#ffffff" stroke="#d0d7de"/>
+
+  <!-- Home machine -->
+  <rect x="30" y="30" width="236" height="200" rx="14" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="148" y="56" text-anchor="middle" font-size="15" font-weight="600" fill="#1e3a8a">Home machine</text>
+  <rect x="50" y="72" width="92" height="124" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="96" y="92" text-anchor="middle" font-size="12" font-weight="600" fill="#334155">project X</text>
+  <g fill="#94a3b8">
+    <rect x="62" y="104" width="54" height="5" rx="2.5"/><rect x="70" y="116" width="58" height="5" rx="2.5"/>
+    <rect x="70" y="128" width="40" height="5" rx="2.5"/><rect x="62" y="140" width="62" height="5" rx="2.5"/>
+    <rect x="70" y="152" width="48" height="5" rx="2.5"/><rect x="62" y="164" width="34" height="5" rx="2.5"/>
+    <rect x="70" y="176" width="52" height="5" rx="2.5"/>
+  </g>
+  <g>
+    <circle cx="206" cy="134" r="26" fill="#2563eb">
+      <animate attributeName="r" dur="12s" repeatCount="indefinite" keyTimes="0;0.82;0.86;0.9;1" values="26;26;31;26;26"/>
+    </circle>
+    <circle cx="197" cy="129" r="4.5" fill="#ffffff"/><circle cx="215" cy="129" r="4.5" fill="#ffffff"/>
+    <path d="M196 142 Q206 149 216 142" stroke="#ffffff" stroke-width="3" fill="none" stroke-linecap="round"/>
+  </g>
+  <text x="206" y="182" text-anchor="middle" font-size="12" fill="#1e3a8a">home agent</text>
+  <g opacity="0">
+    <animate attributeName="opacity" dur="12s" repeatCount="indefinite" keyTimes="0;0.84;0.88;0.97;1" values="0;0;1;1;0"/>
+    <rect x="160" y="196" width="92" height="22" rx="11" fill="#16a34a"/>
+    <text x="206" y="211" text-anchor="middle" font-size="12" font-weight="600" fill="#ffffff">+ findings</text>
+  </g>
+
+  <!-- Destination: no project here -->
+  <rect x="534" y="30" width="236" height="200" rx="14" fill="#f0fdfa" stroke="#5eead4"/>
+  <text x="652" y="56" text-anchor="middle" font-size="15" font-weight="600" fill="#134e4a">Container or other dev</text>
+  <rect x="554" y="72" width="92" height="124" rx="8" fill="none" stroke="#99a8b8" stroke-dasharray="6 5"/>
+  <text x="600" y="130" text-anchor="middle" font-size="12" fill="#64748b">no</text>
+  <text x="600" y="146" text-anchor="middle" font-size="12" fill="#64748b">project X</text>
+  <g opacity="0">
+    <animate attributeName="opacity" dur="12s" repeatCount="indefinite" keyTimes="0;0.28;0.34;0.97;1" values="0;0;1;1;0"/>
+    <circle cx="708" cy="134" r="26" fill="#0d9488"/>
+    <circle cx="699" cy="129" r="4.5" fill="#ffffff"/><circle cx="717" cy="129" r="4.5" fill="#ffffff"/>
+    <path d="M698 142 Q708 149 718 142" stroke="#ffffff" stroke-width="3" fill="none" stroke-linecap="round"/>
+    <text x="708" y="182" text-anchor="middle" font-size="12" fill="#134e4a">same agent</text>
+  </g>
+  <g opacity="0">
+    <animate attributeName="opacity" dur="12s" repeatCount="indefinite" keyTimes="0;0.42;0.47;0.6;0.63;1" values="0;0;1;1;0;0"/>
+    <path d="M690 68 h26 l10 10 v24 h-36 z" fill="#ffffff" stroke="#16a34a" stroke-width="2"/>
+    <path d="M696 82 h18 M696 89 h24 M696 96 h20" stroke="#16a34a" stroke-width="2" stroke-linecap="round"/>
+  </g>
+
+  <!-- Routes -->
+  <path d="M270 96 Q400 30 530 96" fill="none" stroke="#d0d7de" stroke-width="2" stroke-dasharray="4 6"/>
+  <path d="M530 176 Q400 242 270 176" fill="none" stroke="#d0d7de" stroke-width="2" stroke-dasharray="4 6"/>
+
+  <!-- Outbound molt: notes and memory, no code -->
+  <g opacity="0">
+    <animate attributeName="opacity" dur="12s" repeatCount="indefinite" keyTimes="0;0.03;0.06;0.27;0.3;1" values="0;0;1;1;0;0"/>
+    <animateMotion dur="12s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.08;0.28;1"
+                   path="M270 96 Q400 30 530 96"/>
+    <rect x="-44" y="-15" width="88" height="30" rx="8" fill="#d97706"/>
+    <text x="0" y="5" text-anchor="middle" font-size="13" font-weight="600" fill="#ffffff">molt.zip</text>
+  </g>
+  <!-- Return molt, carrying the findings -->
+  <g opacity="0">
+    <animate attributeName="opacity" dur="12s" repeatCount="indefinite" keyTimes="0;0.6;0.63;0.8;0.83;1" values="0;0;1;1;0;0"/>
+    <animateMotion dur="12s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.62;0.8;1"
+                   path="M530 176 Q400 242 270 176"/>
+    <rect x="-44" y="-15" width="88" height="30" rx="8" fill="#d97706"/>
+    <text x="0" y="5" text-anchor="middle" font-size="13" font-weight="600" fill="#ffffff">molt.zip</text>
+    <circle cx="44" cy="-15" r="8" fill="#16a34a"/>
+    <text x="44" y="-11" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">+</text>
+  </g>
+
+  <!-- Captions, one per step -->
+  <g font-size="15" fill="#1f2328" text-anchor="middle">
+    <text x="400" y="272" opacity="1">1. The home agent molts: notes, memory and code references, not the code.
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite" keyTimes="0;0.27;0.29;0.98;1" values="1;1;0;0;1"/></text>
+    <text x="400" y="272" opacity="0">2. It wakes up somewhere else, still knowing project X.
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite" keyTimes="0;0.29;0.31;0.4;0.42;1" values="0;0;1;1;0;0"/></text>
+    <text x="400" y="272" opacity="0">3. It does the research there.
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite" keyTimes="0;0.42;0.44;0.59;0.61;1" values="0;0;1;1;0;0"/></text>
+    <text x="400" y="272" opacity="0">4. It molts again, with its findings, and travels home.
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite" keyTimes="0;0.61;0.63;0.8;0.82;1" values="0;0;1;1;0;0"/></text>
+    <text x="400" y="272" opacity="0">5. The home agent merges the findings into its memory.
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite" keyTimes="0;0.82;0.84;0.96;0.98;1" values="0;0;1;1;0;0"/></text>
+  </g>
+</svg>

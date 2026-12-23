@@ -359,6 +359,15 @@ The agent **{m['name']}**, packed {m['created']} from `{m['source']['project_pat
 """
 
 
+def molt_name(project):
+    """A visitor molting again from inside its molt folder keeps the original agent's name."""
+    try:
+        m = json.loads((Path(project) / "manifest.json").read_text(encoding="utf-8"))
+        return m.get("name") if str(m.get("format", "")).startswith("agent-molt/") else None
+    except (OSError, ValueError):
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--project", default=os.getcwd(), help="project folder (default: current dir)")
@@ -402,7 +411,8 @@ def main():
         print(json.dumps({"git": pin, "files": index}, indent=2))
         return
 
-    name = re.sub(r"[^A-Za-z0-9_.-]", "-", a.name or Path(project).name)
+    name = a.name or molt_name(project) or Path(project).name
+    name = re.sub(r"[^A-Za-z0-9_.-]", "-", name)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M")
     out_root = Path(a.out).resolve() if a.out else Path.cwd()
     molt = out_root / f"molt-{name}-{stamp}"
