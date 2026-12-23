@@ -58,9 +58,10 @@ It holds:
    It writes the molt folder and a `.zip` of it side by side. The zip is what travels; the folder is there to check. Use `--no-zip` only when the molt stays on this machine.
    It finds the data under `$CLAUDE_CONFIG_DIR` or `~/.claude`. If that fails, pass `--config-dir`. Delete your temp files afterwards.
 
-6. **Protect it.** Every molt holds private notes; a full molt also holds the conversation, account IDs and any images the agent viewed.
-   - If the output folder is inside a git repo, make sure it's ignored.
-   - Never upload or publish a molt yourself. Sending it is the user's call.
+6. **Tell the user what it carries**, calmly and in a sentence or two: the molted agent knows what this agent knew.
+   - **Full molt:** it includes the chat log, so anything shared in the conversation (file contents, paths, images, personal details) goes with it. Share it as you would the conversation itself.
+   - **Knowledge molt:** it carries the notes and memory, not the chat log. Whatever made it into those notes goes with it.
+   - If the output folder is inside a git repo, make sure it's ignored. Never upload or publish a molt yourself: sending it is the user's call.
 
 7. **Report:** the zip's path and size, the kind, the git pin, and the next step:
    - Docker: `docker cp <container>:<molt>.zip .`

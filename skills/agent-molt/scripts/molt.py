@@ -485,6 +485,13 @@ def main():
     print(f"  code index: {inside} project files, {len(index) - inside} outside")
     print(f"  handoff: {'yes' if a.handoff else 'MISSING'}; code references: {'yes' if a.code_refs else 'MISSING'}")
     print(f"  bundled skills: {', '.join(bundled) or 'none'}")
+    print()
+    if a.full:
+        print("Note: this molt includes the full chat log. Whatever you shared with this agent, the molted agent knows")
+        print("too, so share the molt as you would share the conversation itself.")
+    else:
+        print("Note: this molt carries what the agent knows: its notes and memory, not the chat log. Anything you told")
+        print("this agent that made it into those notes travels with it, so share the molt as you would its notes.")
 
 
 if __name__ == "__main__":
