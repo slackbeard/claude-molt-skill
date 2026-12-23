@@ -11,7 +11,7 @@ The scripts are in this skill's folder, usually `~/.claude/skills/agent-unmolt/s
 python3 "<skill folder>/scripts/unmolt.py" inspect <molt folder or .zip>
 ```
 
-This prints the source, the git pin, the most-edited files, HANDOFF.md, CODE-REFERENCES.md and the memory notes. Then choose a mode with the user.
+This prints the source, the git pin, HANDOFF.md, CODE-REFERENCES.md and the memory notes, and whether the molt's bundled skills differ from the ones installed here. Then choose a mode with the user.
 
 The skill doesn't need to be installed at the destination. Every molt carries copies of both skills in `skills/`, and its `AGENTS.md` lets a fresh Claude Code session started in the molt folder unpack it.
 
@@ -51,6 +51,7 @@ Use this when the user's home agent (you) sent a copy to work on another project
    - **Project-specific detail from the visited project:** don't copy it into memory. Record one pointer instead (e.g. "AR emulator findings: <path>/FINDINGS.md").
    - **Disproven theories and dead ends:** drop them.
 4. After the user agrees, write the notes and summarize what changed.
+5. **Bundled skills:** if `inspect` says a bundled skill differs from the installed one, the visitor may have changed the shared tools (or one side is just older). Show the user `diff -ru <installed skill> <molt>/skills/<skill>` with a one-line summary per change, and let them choose. Never overwrite installed skills without asking.
 
 ## Caveats
 

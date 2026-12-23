@@ -3,7 +3,7 @@
 
 Standard library only.
 
-    python3 unmolt.py inspect MOLT
+    python3 unmolt.py inspect MOLT [--config-dir DIR]
     python3 unmolt.py install MOLT [--project DIR] [--config-dir DIR] [--new-id] [--force] [--no-memory]
 
 MOLT is a molt folder or .zip. `install` puts the chat logs where `claude --resume` finds
@@ -123,6 +123,28 @@ def copy_sidecar(src_dir, dst_dir, mapper, id_map):
             shutil.copy2(p, out)
 
 
+def skill_files(d):
+    return {str(p.relative_to(d)).replace("\\", "/") for p in d.rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"}
+
+
+def compare_skills(molt, cfg):
+    """How the molt's bundled skills differ from the ones installed here (a visitor may have changed them)."""
+    out = []
+    for b in sorted((molt / "skills").glob("*/")):
+        inst = cfg / "skills" / b.name
+        if not inst.is_dir():
+            out.append(f"{b.name}: not installed here")
+            continue
+        mine, theirs = skill_files(inst), skill_files(b)
+        changed = sorted(f for f in mine & theirs if not filecmp.cmp(inst / f, b / f, shallow=False))
+        diffs = [f"changed {f}" for f in changed] + [f"only in molt {f}" for f in sorted(theirs - mine)] \
+            + [f"only installed {f}" for f in sorted(mine - theirs)]
+        out.append(f"{b.name}: " + ("same as installed" if not diffs else
+                                    "DIFFERS from installed (" + "; ".join(diffs) + f")  [installed: {inst}]"))
+    return out
+
+
 def cmd_inspect(a):
     with tempfile.TemporaryDirectory() as tmp:
         molt, m = open_molt(a.molt, tmp)
@@ -150,6 +172,8 @@ def cmd_inspect(a):
             print("  memory: " + ", ".join(sorted(str(p.relative_to(mem)) for p in mem.rglob("*") if p.is_file())))
         else:
             print("  memory: none")
+        for line in compare_skills(molt, config_dir(a.config_dir)):
+            print(f"  bundled skill {line}")
         h = molt / "HANDOFF.md"
         if h.is_file():
             print("\n----- HANDOFF.md -----")
@@ -243,6 +267,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("inspect", help="show manifest, HANDOFF.md and memory")
     i.add_argument("molt")
+    i.add_argument("--config-dir", default=None, help="Claude config dir, to compare bundled skills with installed ones")
     i.set_defaults(func=cmd_inspect)
     n = sub.add_parser("install", help="install chat logs + memory for a destination project")
     n.add_argument("molt")
