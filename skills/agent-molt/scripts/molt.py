@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""Pack a project's Claude Code agent state (chat logs + memory) into a portable "molt".
+
+Standard library only. Read-only on the source: it never modifies ~/.claude or the project.
+
+    python3 molt.py [--project DIR] [--out DIR] [--sessions all|latest|ID[,ID...]] [--name NAME]
+                    [--handoff FILE] [--code-refs FILE] [--zip] [--config-dir DIR]
+    python3 molt.py --index-only [--project DIR] [--sessions ...]   # print the referenced-file index
+
+Layout of the molt:
+    AGENTS.md              self-unpacking instructions: start Claude Code in this folder
+    CLAUDE.md              just `@AGENTS.md`, so Claude Code loads the same instructions
+    HANDOFF.md             distilled briefing written by the agent (--handoff)
+    CODE-REFERENCES.md     notes on the code the agent worked with (--code-refs)
+    code-index.json        project files the agent read/edited/searched (from tool calls)
+    manifest.json          format, source path/OS, git pin, sessions
+    memory/                the project's memory folder, if any
+    sessions/<id>.jsonl    chat log; sessions/<id>/ sidecar (subagents, tool results, title)
+    skills/                copies of agent-molt and agent-unmolt, so the molt carries its own unpacker
+"""
+import argparse
+import collections
+import datetime as dt
+import json
+import ntpath
+import os
+import platform
+import posixpath
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+FORMAT = "agent-molt/1"
+PATH_KEYS = ("file_path", "absolutePath", "path", "notebook_path", "filePath")
+
+
+def config_dir(arg):
+    if arg:
+        return Path(arg).expanduser()
+    env = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(env).expanduser() if env else Path.home() / ".claude"
+
+
+def slugify(path):
+    # Claude Code names a project's folder after its absolute path, with every
+    # non-alphanumeric character replaced by "-" (C:\Users\me\proj -> C--Users-me-proj).
+    return re.sub(r"[^A-Za-z0-9]", "-", path)
+
+
+def path_style(p):
+    return "windows" if re.match(r"^[A-Za-z]:[\\/]", p) else "posix"
+
+
+def first_cwd(jsonl):
+    try:
+        with open(jsonl, encoding="utf-8") as f:
+            for i, line in enumerate(f):
+                if i > 400:
+                    break
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and d.get("cwd"):
+                    return d["cwd"]
+    except OSError:
+        pass
+    return None
+
+
+def find_project_dir(projects, project_path):
+    """The computed slug usually matches; otherwise look for logs whose cwd is the project."""
+    guess = projects / slugify(project_path)
+    if guess.is_dir():
+        return guess
+    norm = os.path.normcase(os.path.normpath(project_path))
+    for d in projects.iterdir() if projects.is_dir() else []:
+        for j in d.glob("*.jsonl"):
+            cwd = first_cwd(j)
+            if cwd and os.path.normcase(os.path.normpath(cwd)) == norm:
+                return d
+    return None
+
+
+def session_info(jsonl):
+    custom = ai = last_ts = None
+    lines = 0
+    with open(jsonl, encoding="utf-8") as f:
+        for line in f:
+            lines += 1
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(d, dict):
+                continue
+            custom = d.get("customTitle") or custom
+            ai = d.get("aiTitle") or ai
+            last_ts = d.get("timestamp") or last_ts
+    return {"id": jsonl.stem, "title": custom or ai, "lines": lines, "last_timestamp": last_ts,
+            "bytes": jsonl.stat().st_size}
+
+
+# ---------- code context ----------
+
+def git(project, *args):
+    try:
+        r = subprocess.run(["git", "-C", project, *args], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def git_pin(project):
+    commit = git(project, "rev-parse", "HEAD")
+    if not commit:
+        return None
+    remote = git(project, "remote", "get-url", "origin")
+    if remote:
+        remote = re.sub(r"//[^/@]+@", "//", remote)  # drop any embedded credentials
+    status = git(project, "status", "--porcelain") or ""
+    return {
+        "commit": commit,
+        "branch": git(project, "rev-parse", "--abbrev-ref", "HEAD"),
+        "remote": remote,
+        "uncommitted_changes": len([l for l in status.splitlines() if l.strip()]),
+        "commit_date": git(project, "show", "-s", "--format=%cI", "HEAD"),
+    }
+
+
+def tool_kind(name):
+    n = name.lower()
+    if any(k in n for k in ("edit", "write", "replace", "create_file", "delete")):
+        return "edits"
+    if any(k in n for k in ("grep", "glob", "search", "find")):
+        return "searches"
+    if any(k in n for k in ("read", "view", "outline", "open", "cat")):
+        return "reads"
+    return None
+
+
+def iter_tool_paths(jsonl):
+    with open(jsonl, encoding="utf-8") as f:
+        for line in f:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            m = d.get("message") if isinstance(d, dict) else None
+            if not isinstance(m, dict) or not isinstance(m.get("content"), list):
+                continue
+            for c in m["content"]:
+                if not (isinstance(c, dict) and c.get("type") == "tool_use"):
+                    continue
+                kind = tool_kind(str(c.get("name", "")))
+                inp = c.get("input") if isinstance(c.get("input"), dict) else {}
+                if not kind:
+                    continue
+                for k in PATH_KEYS:
+                    v = inp.get(k)
+                    if isinstance(v, str) and v.strip():
+                        yield kind, v, d.get("timestamp")
+
+
+def code_index(logs, project):
+    mod = ntpath if path_style(project) == "windows" else posixpath
+    root = mod.normpath(project)
+    key = (lambda s: s.lower()) if mod is ntpath else (lambda s: s)
+    stats = collections.OrderedDict()
+    for log in logs:
+        files = [log] + sorted(log.with_suffix("").rglob("*.jsonl")) if log.with_suffix("").is_dir() else [log]
+        for f in files:
+            for kind, p, ts in iter_tool_paths(f):
+                norm = mod.normpath(p)
+                if key(norm) == key(root):
+                    rel, inside = ".", True
+                elif key(norm).startswith(key(root.rstrip(mod.sep) + mod.sep)):
+                    rel, inside = norm[len(root.rstrip(mod.sep)) + 1:].replace("\\", "/"), True
+                else:
+                    rel, inside = norm, False
+                e = stats.setdefault(rel, {"path": rel, "in_project": inside, "reads": 0, "edits": 0,
+                                           "searches": 0, "last_used": None})
+                e[kind] += 1
+                e["last_used"] = ts or e["last_used"]
+    items = list(stats.values())
+    items.sort(key=lambda e: (not e["in_project"], -e["edits"], -(e["reads"] + e["searches"]), e["path"]))
+    return items
+
+
+# ---------- self-unpacking ----------
+
+def agents_md(m):
+    pin = m.get("git")
+    if pin:
+        repo = f"`{pin['remote']}`" if pin.get("remote") else f"the local repo at `{m['source']['project_path']}`"
+        dirty = f", plus {pin['uncommitted_changes']} uncommitted change(s)" if pin.get("uncommitted_changes") else ""
+        code_line = (f"They describe the code at commit `{pin['commit'][:12]}` ({pin.get('branch')}) of {repo}{dirty}. "
+                     "If you can reach that repo, check out the commit to see the real code; otherwise trust the notes "
+                     "as a description of that version, not of the current code.")
+    else:
+        code_line = "No git pin was available; treat the code notes as a description of the code at molt time."
+    return f"""# This folder is a Claude Code agent molt
+
+The agent **{m['name']}**, packed {m['created']} from `{m['source']['project_path']}` ({m['source']['os']}):
+its distilled knowledge, memory and chat log. Don't modify the files here.
+
+## When you start in this folder
+
+1. Read `HANDOFF.md`, then `memory/` (start at `memory/MEMORY.md` if present), then
+   `CODE-REFERENCES.md` and `code-index.json`. {code_line}
+2. Don't read `sessions/*.jsonl` whole (it's large). Search it for specifics when the notes aren't enough.
+3. Introduce yourself in one sentence, as this agent (from the handoff). Then let the user pick one option.
+   If you have a multiple-choice question tool (`AskUserQuestion` in Claude Code), use it. Otherwise list the
+   options numbered, so the user can reply with a number:
+   1. **Continue here** as this agent, working from the handoff and memory. Nothing to install.
+   2. **Resume the original session** in a project folder (full conversation, `claude --resume`). Ask for the
+      folder, then run `python3 skills/agent-unmolt/scripts/unmolt.py install . --project <folder> [--new-id]`
+   3. **Merge into another agent**: the user opens Claude Code in that agent's project and has it follow
+      `skills/agent-unmolt/SKILL.md`, mode B, pointing at this folder.
+
+## Rules
+
+- This folder contains private conversation data. Don't commit, upload or publish it.
+- On Windows, use `python` if `python3` isn't on PATH.
+- `skills/` holds copies of agent-molt and agent-unmolt. Install them only if the user asks: copy both into
+  `~/.claude/skills/` (or `$CLAUDE_CONFIG_DIR/skills/`).
+"""
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--project", default=os.getcwd(), help="project folder (default: current dir)")
+    ap.add_argument("--out", default=None, help="where to create the molt (default: current dir)")
+    ap.add_argument("--sessions", default="latest", help="all | latest (default) | comma-separated session ids")
+    ap.add_argument("--name", default=None, help="short label for the molt (default: project folder name)")
+    ap.add_argument("--handoff", default=None, help="markdown file to include as HANDOFF.md")
+    ap.add_argument("--code-refs", default=None, help="markdown file to include as CODE-REFERENCES.md")
+    ap.add_argument("--index-only", action="store_true", help="print the referenced-file index and git pin, write nothing")
+    ap.add_argument("--zip", action="store_true", help="write <molt>.zip and remove the folder")
+    ap.add_argument("--config-dir", default=None, help="Claude config dir (default: $CLAUDE_CONFIG_DIR or ~/.claude)")
+    a = ap.parse_args()
+
+    project = str(Path(a.project).resolve())
+    cfg = config_dir(a.config_dir)
+    projects = cfg / "projects"
+    pdir = find_project_dir(projects, project)
+    if not pdir:
+        sys.exit(f"No Claude Code data found for {project} under {projects}")
+
+    logs = sorted(pdir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
+    if not logs:
+        sys.exit(f"No chat logs in {pdir}")
+    if a.sessions == "all":
+        chosen = logs
+    elif a.sessions == "latest":
+        chosen = logs[-1:]
+    else:
+        ids = [s.strip() for s in a.sessions.split(",") if s.strip()]
+        chosen = [p for p in logs if p.stem in ids]
+        missing = set(ids) - {p.stem for p in chosen}
+        if missing:
+            sys.exit(f"Unknown session id(s): {', '.join(sorted(missing))}. Available: "
+                     + ", ".join(p.stem for p in logs))
+
+    index = code_index(chosen, project)
+    pin = git_pin(project)
+    if a.index_only:
+        print(json.dumps({"git": pin, "files": index}, indent=2))
+        return
+
+    name = re.sub(r"[^A-Za-z0-9_.-]", "-", a.name or Path(project).name)
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M")
+    out_root = Path(a.out).resolve() if a.out else Path.cwd()
+    molt = out_root / f"molt-{name}-{stamp}"
+    if molt.exists():
+        sys.exit(f"{molt} already exists")
+    (molt / "sessions").mkdir(parents=True)
+
+    sessions = []
+    for log in chosen:
+        shutil.copy2(log, molt / "sessions" / log.name)
+        side = log.with_suffix("")
+        if side.is_dir():
+            shutil.copytree(side, molt / "sessions" / side.name)
+        sessions.append(session_info(log))
+
+    mem = pdir / "memory"
+    has_memory = mem.is_dir() and any(mem.iterdir())
+    if has_memory:
+        shutil.copytree(mem, molt / "memory")
+    if a.handoff:
+        shutil.copy2(a.handoff, molt / "HANDOFF.md")
+    if a.code_refs:
+        shutil.copy2(a.code_refs, molt / "CODE-REFERENCES.md")
+    (molt / "code-index.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
+
+    # Carry the unpacker: copies of both skills (they're siblings of this skill's folder).
+    skills_root = Path(__file__).resolve().parents[2]
+    bundled = []
+    for s in ("agent-molt", "agent-unmolt"):
+        src = skills_root / s
+        if src.is_dir():
+            shutil.copytree(src, molt / "skills" / s, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            bundled.append(s)
+
+    manifest = {
+        "format": FORMAT,
+        "created": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "name": name,
+        "source": {"project_path": project, "path_style": path_style(project), "os": platform.system(),
+                   "project_dir_name": pdir.name},
+        "git": pin,
+        "sessions": sessions,
+        "memory": has_memory,
+        "handoff": bool(a.handoff),
+        "code_references": bool(a.code_refs),
+        "code_index_files": len(index),
+        "bundled_skills": bundled,
+    }
+    (molt / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    text = agents_md(manifest)
+    (molt / "AGENTS.md").write_text(text, encoding="utf-8")
+    (molt / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")  # Claude Code import; one source of truth
+
+    result = molt
+    if a.zip:
+        zpath = molt.with_suffix(".zip")
+        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+            for p in molt.rglob("*"):
+                z.write(p, p.relative_to(molt.parent))
+        shutil.rmtree(molt)
+        result = zpath
+
+    total = sum(s["bytes"] for s in sessions)
+    inside = sum(1 for e in index if e["in_project"])
+    print(f"Molt written: {result}")
+    print(f"  source: {project}  ({pdir.name})")
+    print("  git: " + (f"{pin['commit'][:12]} on {pin.get('branch')}, {pin['uncommitted_changes']} uncommitted"
+                       if pin else "not a git repo"))
+    for s in sessions:
+        print(f"  session {s['id']}  {s['title'] or '(untitled)'}  {s['lines']} lines")
+    print(f"  memory: {'yes' if has_memory else 'none'}; chat logs {total / 1e6:.1f} MB")
+    print(f"  code index: {inside} project files, {len(index) - inside} outside")
+    print(f"  handoff: {'yes' if a.handoff else 'MISSING'}; code references: {'yes' if a.code_refs else 'MISSING'}")
+    print(f"  bundled skills: {', '.join(bundled) or 'none'}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,8 @@
+# Allow-list: this folder is also a molt holding private chat data.
+# Only the skill sources (and repo files added below) are tracked.
+/*
+!/.gitignore
+!/.gitattributes
+!/skills/
+__pycache__/
+*.pyc
