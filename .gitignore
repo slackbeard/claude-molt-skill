@@ -6,5 +6,6 @@
 !/skills/
 !/README.md
 !/assets/
+!/LICENSE
 __pycache__/
 *.pyc

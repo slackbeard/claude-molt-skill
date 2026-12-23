@@ -88,3 +88,7 @@ destination.
   change it. Knowledge molts and merges don't depend on it.
 - **Approximate file counts.** The "Files touched" table reads files out of shell commands, so its counts are
   close, not exact.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
