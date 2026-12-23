@@ -210,6 +210,8 @@ def shell_paths(cmd, cwd, project, outside=False):
         tok = tok.strip("'\"`").rstrip(".,:;)")
         if not tok or "://" in tok or tok.startswith("-") or re.search(r"[$%*?{}<>]", tok):
             return None  # flags, variables, globs, URLs
+        if native and re.match(r"^~[\\/]", tok):
+            tok = os.path.expanduser(tok)
         if mod is ntpath:
             m = re.match(r"^/mnt/([A-Za-z])(/.*)?$", tok)  # a WSL path into a Windows project
             if m:
