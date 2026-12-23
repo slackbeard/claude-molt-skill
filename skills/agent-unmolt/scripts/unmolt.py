@@ -139,7 +139,7 @@ def cmd_inspect(a):
         print(f"  kind: {kind}" + ("" if kind == "full" else " (no chat log; can be merged, not resumed)"))
         for s in m.get("sessions", []):
             print(f"  session {s['id']}  {s.get('title') or '(untitled)'}  {s.get('lines')} lines, last {s.get('last_timestamp')}")
-        idx = molt / "code-index.json"
+        idx = molt / "code-index.json"  # older molts; newer ones keep the table in CODE-REFERENCES.md
         if idx.is_file():
             files = [e for e in json.loads(idx.read_text(encoding="utf-8")) if e.get("in_project")]
             print(f"  code index: {len(files)} project files; most edited:")

@@ -19,8 +19,8 @@ Layout of the molt:
     AGENTS.md              self-unpacking instructions: start Claude Code in this folder
     CLAUDE.md              just `@AGENTS.md`, so Claude Code loads the same instructions
     HANDOFF.md             distilled briefing written by the agent (--handoff)
-    CODE-REFERENCES.md     notes on the code the agent worked with (--code-refs)
-    code-index.json        project files the agent read/edited/searched (from tool calls)
+    CODE-REFERENCES.md     notes on the code the agent worked with (--code-refs), ending with an automatic
+                           "Files touched" table built from the chat log's tool calls and shell commands
     manifest.json          format, source path/OS, git pin, sessions
     memory/                the project's memory folder, if any
     sessions/<id>.jsonl    chat log; sessions/<id>/ sidecar (subagents, tool results, title); --full only
@@ -150,7 +150,90 @@ def tool_kind(name):
     return None
 
 
-def iter_tool_paths(jsonl):
+def is_shell(name):
+    n = name.lower()
+    return any(k in n for k in ("bash", "shell", "powershell", "run_command", "terminal"))
+
+
+# Shell commands are parsed loosely: path-like tokens are resolved against the working folder and
+# kept only if they name a file inside the project. Each one counts as an edit, search or read
+# depending on the command around it. Works for bash and PowerShell alike; counts are approximate.
+TOKEN = re.compile(r"[A-Za-z0-9_.~\-/\\:$%*?{}<>]+")
+WRITE = re.compile(r"\bsed\s+(?:-\w+\s+)*-i|\btee\b|\b(?:mv|cp|rm|touch|patch|truncate)\s|Set-Content|Out-File|"
+                   r"Add-Content|Move-Item|Copy-Item|Remove-Item|Rename-Item|New-Item|write_text|write_bytes|"
+                   r"\.write\(|open\([^)\n]*['\"][wax]b?\+?['\"]", re.I)
+SEARCH = re.compile(r"\b(?:grep|rg|ag|find|fd|ls|dir|tree|Select-String|Get-ChildItem)\b", re.I)
+REDIR = re.compile(r"(?<![0-9&<>=-])>{1,2}\s*['\"]?([^\s'\";|&()]+)")
+CODE_EXT = re.compile(r"\.(py|js|ts|tsx|jsx|kt|kts|java|go|rs|rb|c|h|cc|cpp|hpp|cs|swift|m|sh|ps1|bat|md|txt|json|"
+                      r"ya?ml|toml|ini|cfg|xml|html|css|scss|sql|gradle|properties|lock)$", re.I)
+HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?")
+TEMP = re.compile(r"(^|[\\/])(tmp|temp|scratchpad)([\\/]|$)|[\\/]var[\\/]folders[\\/]", re.I)
+
+
+def shell_segments(cmd):
+    """(text, kind) pieces of a command; a heredoc stays with the line that opens it."""
+    lines, i = cmd.splitlines(), 0
+    while i < len(lines):
+        line, i = lines[i], i + 1
+        h = HEREDOC.search(line)
+        if h:
+            body = []
+            while i < len(lines) and lines[i].strip() != h.group(1):
+                body.append(lines[i])
+                i += 1
+            i += 1
+            pieces = [line + "\n" + "\n".join(body)]
+        else:
+            pieces = re.split(r";|&&|\|\||\|", line)
+        for t in pieces:
+            yield t, "edits" if WRITE.search(t) else "searches" if SEARCH.search(t) else "reads"
+
+
+def is_native(mod):
+    return (os.name == "nt") == (mod is ntpath)
+
+
+def isfile(p):
+    return os.path.isfile(p)
+
+
+def shell_paths(cmd, cwd, project):
+    mod = ntpath if path_style(project) == "windows" else posixpath
+    native = is_native(mod)
+    root = mod.normpath(project)
+    key = (lambda x: x.lower()) if mod is ntpath else (lambda x: x)
+    base = cwd or project
+
+    def resolve(tok):
+        tok = tok.strip("'\"`").rstrip(".,:;)")
+        if not tok or "://" in tok or tok.startswith("-") or re.search(r"[$%*?{}<>]", tok):
+            return None  # flags, variables, globs, URLs
+        if mod is ntpath:
+            m = re.match(r"^/mnt/([A-Za-z])(/.*)?$", tok)  # a WSL path into a Windows project
+            if m:
+                tok = m.group(1).upper() + ":" + (m.group(2) or "/")
+        p = mod.normpath(tok if mod.isabs(tok) else mod.join(base, tok))
+        if not key(p).startswith(key(root.rstrip(mod.sep) + mod.sep)):
+            return None
+        # Off this OS the file can't be checked, so ask for a path with a folder and a known extension.
+        ok = isfile(p) if native else (re.search(r"[\\/]", tok) and CODE_EXT.search(p))
+        return p if ok else None
+
+    seen = set()
+    for text, kind in shell_segments(cmd):
+        for r in REDIR.finditer(text):
+            p = resolve(r.group(1))
+            if p and (p, "edits") not in seen:
+                seen.add((p, "edits"))
+                yield "edits", p
+        for t in TOKEN.findall(text):
+            p = resolve(t)
+            if p and not any(q == p for q, _ in seen):
+                seen.add((p, kind))
+                yield kind, p
+
+
+def iter_tool_paths(jsonl, project):
     with open(jsonl, encoding="utf-8") as f:
         for line in f:
             try:
@@ -163,8 +246,13 @@ def iter_tool_paths(jsonl):
             for c in m["content"]:
                 if not (isinstance(c, dict) and c.get("type") == "tool_use"):
                     continue
-                kind = tool_kind(str(c.get("name", "")))
+                name = str(c.get("name", ""))
                 inp = c.get("input") if isinstance(c.get("input"), dict) else {}
+                if is_shell(name) and isinstance(inp.get("command"), str):
+                    for kind, p in shell_paths(inp["command"], d.get("cwd"), project):
+                        yield kind, p, d.get("timestamp")
+                    continue
+                kind = tool_kind(name)
                 if not kind:
                     continue
                 for k in PATH_KEYS:
@@ -181,12 +269,14 @@ def code_index(logs, project):
     for log in logs:
         files = [log] + sorted(log.with_suffix("").rglob("*.jsonl")) if log.with_suffix("").is_dir() else [log]
         for f in files:
-            for kind, p, ts in iter_tool_paths(f):
+            for kind, p, ts in iter_tool_paths(f, project):
                 norm = mod.normpath(p)
                 if key(norm) == key(root):
                     rel, inside = ".", True
                 elif key(norm).startswith(key(root.rstrip(mod.sep) + mod.sep)):
                     rel, inside = norm[len(root.rstrip(mod.sep)) + 1:].replace("\\", "/"), True
+                elif TEMP.search(norm):
+                    continue  # scratch files: noise, and their paths can be private
                 else:
                     rel, inside = norm, False
                 e = stats.setdefault(rel, {"path": rel, "in_project": inside, "reads": 0, "edits": 0,
@@ -196,6 +286,29 @@ def code_index(logs, project):
     items = list(stats.values())
     items.sort(key=lambda e: (not e["in_project"], -e["edits"], -(e["reads"] + e["searches"]), e["path"]))
     return items
+
+
+def files_table(index, limit=60, outside_limit=15):
+    def rows(es):
+        return ["| `{path}` | {edits} | {reads} | {searches} | {d} |".format(d=(e["last_used"] or "")[:10], **e)
+                for e in es]
+    head = ["| File | Edits | Reads | Searches | Last used |", "| --- | ---: | ---: | ---: | --- |"]
+    inside = [e for e in index if e["in_project"]]
+    outside = [e for e in index if not e["in_project"]]
+    out = ["## Files touched", "",
+           "Built automatically from the chat log: tool calls, plus files named in shell commands "
+           "(those counts are approximate). Most-edited first.", ""]
+    if inside:
+        out += head + rows(inside[:limit])
+        if len(inside) > limit:
+            out += ["", f"...and {len(inside) - limit} more project files."]
+    else:
+        out.append("No project files found in the chat log.")
+    if outside:
+        out += ["", "Outside the project:", ""] + head + rows(outside[:outside_limit])
+        if len(outside) > outside_limit:
+            out += ["", f"...and {len(outside) - outside_limit} more."]
+    return "\n".join(out) + "\n"
 
 
 # ---------- self-unpacking ----------
@@ -228,7 +341,7 @@ The agent **{m['name']}**, packed {m['created']} from `{m['source']['project_pat
 ## When you start in this folder
 
 1. Read `HANDOFF.md`, then `memory/` (start at `memory/MEMORY.md` if present), then
-   `CODE-REFERENCES.md` and `code-index.json`. {code_line}
+   `CODE-REFERENCES.md`. {code_line}
 {log_step}{n}. Introduce yourself in one sentence, as this agent (from the handoff). Then let the user pick one option.
    If you have a multiple-choice question tool (`AskUserQuestion` in Claude Code), use it. Otherwise list the
    options numbered, so the user can reply with a number:
@@ -316,9 +429,10 @@ def main():
         shutil.copytree(mem, molt / "memory")
     if a.handoff:
         shutil.copy2(a.handoff, molt / "HANDOFF.md")
-    if a.code_refs:
-        shutil.copy2(a.code_refs, molt / "CODE-REFERENCES.md")
-    (molt / "code-index.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
+    notes = Path(a.code_refs).read_text(encoding="utf-8").rstrip() + "\n\n" if a.code_refs else \
+        "# Code references\n\nNo notes were written for this molt.\n\n"
+    with open(molt / "CODE-REFERENCES.md", "w", encoding="utf-8", newline="\n") as f:
+        f.write(notes + files_table(index))
 
     # Carry the unpacker: copies of both skills (they're siblings of this skill's folder).
     skills_root = Path(__file__).resolve().parents[2]

@@ -15,8 +15,7 @@ It holds:
 | File | Contents |
 | --- | --- |
 | `HANDOFF.md` | A short, distilled briefing you write. Other agents read this to merge your knowledge. |
-| `CODE-REFERENCES.md` | Notes you write on the code behind your decisions, so the molt works without the source tree. |
-| `code-index.json` | Project files you read, edited or searched, taken from the chat log's tool calls (automatic). |
+| `CODE-REFERENCES.md` | Notes you write on the code behind your decisions, so the molt works without the source tree. The script appends a "Files touched" table: files you read, edited or searched, from tool calls and shell commands. |
 | `manifest.json` | Source path and OS, git pin (commit, branch, remote, uncommitted count), sessions. |
 | `memory/` | The project's auto-memory notes. |
 | `sessions/` | Full molts only: the raw chat log and its sidecar folder (enough for `claude --resume` elsewhere). |
@@ -50,7 +49,7 @@ It holds:
    - the decisions and findings tied to it ("hit tests skip feature points without a surface normal because ...")
    - short excerpts only where the exact code matters
 
-   Skip trivial files, generated code, and anything secret: `.env` files, keys, credentials, `local.properties` values. Say which git commit the notes describe. Don't copy whole files.
+   Skip trivial files, generated code, and anything secret: `.env` files, keys, credentials, `local.properties` values. Say which git commit the notes describe. Don't copy whole files, and don't write a file list: the script adds the "Files touched" table.
 
 5. **Pack it.** The script is read-only on `~/.claude` and the project:
    ```
