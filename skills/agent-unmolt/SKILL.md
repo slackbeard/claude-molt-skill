@@ -17,7 +17,7 @@ The skill doesn't need to be installed at the destination. Every molt carries co
 
 ## Code context (both modes)
 
-The agent's decisions refer to code at the molt's git commit.
+The agent's decisions refer to its home project's code at the commit `inspect` shows (a visitor's molt carries its home project and commit forward). Without git there's no commit, only the home path.
 
 - **If the repo is reachable** (same remote, or the project is present locally), compare the pinned commit with the current code (`git log <commit>..HEAD -- <file>`) before relying on old decisions. Look at the real code rather than the notes.
 - **If it isn't reachable**, use CODE-REFERENCES.md as a description of the code at that commit, and say so when it matters.

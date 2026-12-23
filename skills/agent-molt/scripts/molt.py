@@ -167,6 +167,8 @@ REDIR = re.compile(r"(?<![0-9&<>=-])>{1,2}\s*['\"]?([^\s'\";|&()]+)")
 CODE_EXT = re.compile(r"\.(py|js|ts|tsx|jsx|kt|kts|java|go|rs|rb|c|h|cc|cpp|hpp|cs|swift|m|sh|ps1|bat|md|txt|json|"
                       r"ya?ml|toml|ini|cfg|xml|html|css|scss|sql|gradle|properties|lock)$", re.I)
 HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?")
+SYSTEM = re.compile(r"^(/(usr|etc|proc|sys|dev|bin|sbin|lib|lib64|var|boot|run)(/|$)|[A-Za-z]:[\\/](Windows|Program Files))"
+                    r"|[\\/]\.claude[\\/]", re.I)
 TEMP = re.compile(r"(^|[\\/])(tmp|temp|scratchpad)([\\/]|$)|[\\/]var[\\/]folders[\\/]", re.I)
 
 
@@ -197,7 +199,7 @@ def isfile(p):
     return os.path.isfile(p)
 
 
-def shell_paths(cmd, cwd, project):
+def shell_paths(cmd, cwd, project, outside=False):
     mod = ntpath if path_style(project) == "windows" else posixpath
     native = is_native(mod)
     root = mod.normpath(project)
@@ -214,7 +216,9 @@ def shell_paths(cmd, cwd, project):
                 tok = m.group(1).upper() + ":" + (m.group(2) or "/")
         p = mod.normpath(tok if mod.isabs(tok) else mod.join(base, tok))
         if not key(p).startswith(key(root.rstrip(mod.sep) + mod.sep)):
-            return None
+            # Outside files count only on a visit (the work happens outside the molt folder).
+            if not outside or not mod.isabs(tok) or TEMP.search(p) or SYSTEM.search(p):
+                return None
         # Off this OS the file can't be checked, so ask for a path with a folder and a known extension.
         ok = isfile(p) if native else (re.search(r"[\\/]", tok) and CODE_EXT.search(p))
         return p if ok else None
@@ -233,7 +237,7 @@ def shell_paths(cmd, cwd, project):
                 yield kind, p
 
 
-def iter_tool_paths(jsonl, project):
+def iter_tool_paths(jsonl, project, outside=False):
     with open(jsonl, encoding="utf-8") as f:
         for line in f:
             try:
@@ -249,7 +253,7 @@ def iter_tool_paths(jsonl, project):
                 name = str(c.get("name", ""))
                 inp = c.get("input") if isinstance(c.get("input"), dict) else {}
                 if is_shell(name) and isinstance(inp.get("command"), str):
-                    for kind, p in shell_paths(inp["command"], d.get("cwd"), project):
+                    for kind, p in shell_paths(inp["command"], d.get("cwd"), project, outside):
                         yield kind, p, d.get("timestamp")
                     continue
                 kind = tool_kind(name)
@@ -261,7 +265,7 @@ def iter_tool_paths(jsonl, project):
                         yield kind, v, d.get("timestamp")
 
 
-def code_index(logs, project):
+def code_index(logs, project, outside=False):
     mod = ntpath if path_style(project) == "windows" else posixpath
     root = mod.normpath(project)
     key = (lambda s: s.lower()) if mod is ntpath else (lambda s: s)
@@ -269,7 +273,7 @@ def code_index(logs, project):
     for log in logs:
         files = [log] + sorted(log.with_suffix("").rglob("*.jsonl")) if log.with_suffix("").is_dir() else [log]
         for f in files:
-            for kind, p, ts in iter_tool_paths(f, project):
+            for kind, p, ts in iter_tool_paths(f, project, outside):
                 norm = mod.normpath(p)
                 if key(norm) == key(root):
                     rel, inside = ".", True
@@ -288,7 +292,7 @@ def code_index(logs, project):
     return items
 
 
-def files_table(index, limit=60, outside_limit=15):
+def files_table(index, limit=60, outside_limit=15, outside_label="Outside the project:"):
     def rows(es):
         return ["| `{path}` | {edits} | {reads} | {searches} | {d} |".format(d=(e["last_used"] or "")[:10], **e)
                 for e in es]
@@ -305,7 +309,7 @@ def files_table(index, limit=60, outside_limit=15):
     else:
         out.append("No project files found in the chat log.")
     if outside:
-        out += ["", "Outside the project:", ""] + head + rows(outside[:outside_limit])
+        out += ["", outside_label, ""] + head + rows(outside[:outside_limit])
         if len(outside) > outside_limit:
             out += ["", f"...and {len(outside) - outside_limit} more."]
     return "\n".join(out) + "\n"
@@ -313,16 +317,23 @@ def files_table(index, limit=60, outside_limit=15):
 
 # ---------- self-unpacking ----------
 
+def home_of(m):
+    """The project the agent's knowledge is about. A visitor's molt carries its home forward."""
+    return m.get("home") or {"project_path": m["source"]["project_path"], "os": m["source"].get("os"),
+                             "path_style": m["source"].get("path_style"), "git": m.get("git")}
+
+
 def agents_md(m):
-    pin = m.get("git")
+    home = home_of(m)
+    pin = home.get("git")
     if pin:
-        repo = f"`{pin['remote']}`" if pin.get("remote") else f"the local repo at `{m['source']['project_path']}`"
+        repo = f"`{pin['remote']}`" if pin.get("remote") else f"the local repo at `{home['project_path']}`"
         dirty = f", plus {pin['uncommitted_changes']} uncommitted change(s)" if pin.get("uncommitted_changes") else ""
         code_line = (f"They describe the code at commit `{pin['commit'][:12]}` ({pin.get('branch')}) of {repo}{dirty}. "
                      "If you can reach that repo, check out the commit to see the real code; otherwise trust the notes "
                      "as a description of that version, not of the current code.")
     else:
-        code_line = "No git pin was available; treat the code notes as a description of the code at molt time."
+        code_line = (f"They describe the code of `{home['project_path']}` at molt time (it had no git commit to pin).")
     full = m.get("kind", "full") == "full"
     holds = "its distilled knowledge, memory and chat log" if full else "its distilled knowledge and memory (no chat log)"
     log_step = ("2. Don't read `sessions/*.jsonl` whole (it's large). Search it for specifics when the notes aren't enough.\n"
@@ -359,12 +370,12 @@ The agent **{m['name']}**, packed {m['created']} from `{m['source']['project_pat
 """
 
 
-def molt_name(project):
-    """A visitor molting again from inside its molt folder keeps the original agent's name."""
+def molt_origin(project):
+    """The manifest of the molt this project folder is, if the agent is a visitor molting again."""
     try:
         m = json.loads((Path(project) / "manifest.json").read_text(encoding="utf-8"))
-        return m.get("name") if str(m.get("format", "")).startswith("agent-molt/") else None
-    except (OSError, ValueError):
+        return m if str(m.get("format", "")).startswith("agent-molt/") else None
+    except (OSError, ValueError, KeyError):
         return None
 
 
@@ -405,13 +416,14 @@ def main():
             sys.exit(f"Unknown session id(s): {', '.join(sorted(missing))}. Available: "
                      + ", ".join(p.stem for p in logs))
 
-    index = code_index(chosen, project)
+    origin = molt_origin(project)
+    index = code_index(chosen, project, outside=bool(origin))
     pin = git_pin(project)
     if a.index_only:
         print(json.dumps({"git": pin, "files": index}, indent=2))
         return
 
-    name = a.name or molt_name(project) or Path(project).name
+    name = a.name or (origin or {}).get("name") or Path(project).name
     name = re.sub(r"[^A-Za-z0-9_.-]", "-", name)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M")
     out_root = Path(a.out).resolve() if a.out else Path.cwd()
@@ -442,7 +454,8 @@ def main():
     notes = Path(a.code_refs).read_text(encoding="utf-8").rstrip() + "\n\n" if a.code_refs else \
         "# Code references\n\nNo notes were written for this molt.\n\n"
     with open(molt / "CODE-REFERENCES.md", "w", encoding="utf-8", newline="\n") as f:
-        f.write(notes + files_table(index))
+        f.write(notes + (files_table(index, outside_limit=40, outside_label="Outside the molt folder (the visit's work):")
+                         if origin else files_table(index)))
 
     # Carry the unpacker: copies of both skills (they're siblings of this skill's folder).
     skills_root = Path(__file__).resolve().parents[2]
@@ -460,6 +473,9 @@ def main():
         "source": {"project_path": project, "path_style": path_style(project), "os": platform.system(),
                    "project_dir_name": pdir.name},
         "git": pin,
+        "home": home_of(origin) if origin else {"project_path": project, "os": platform.system(),
+                                                 "path_style": path_style(project), "git": pin},
+        "visit_of": {"name": origin.get("name"), "created": origin.get("created")} if origin else None,
         "kind": "full" if a.full else "knowledge",
         "sessions": sessions,
         "memory": has_memory,
@@ -486,8 +502,11 @@ def main():
         print(f"  zip: {zpath}  ({zpath.stat().st_size / 1e6:.1f} MB). Send this. To self-unpack, extract it and")
         print("       start Claude Code in the folder; agent-unmolt can read the zip directly.")
     print(f"  source: {project}  ({pdir.name})")
-    print("  git: " + (f"{pin['commit'][:12]} on {pin.get('branch')}, {pin['uncommitted_changes']} uncommitted"
-                       if pin else "not a git repo"))
+    hp = manifest["home"]["git"]
+    if origin:
+        print(f"  visit from: {manifest['home']['project_path']}")
+    print("  git: " + (f"{hp['commit'][:12]} on {hp.get('branch')}, {hp['uncommitted_changes']} uncommitted"
+                       if hp else "none (the notes describe the code at molt time)"))
     for s in sessions:
         print(f"  session {s['id']}  {s['title'] or '(untitled)'}  {s['lines']} lines")
     print(f"  memory: {'yes' if has_memory else 'none'}; chat logs "

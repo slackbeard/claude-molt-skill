@@ -151,7 +151,10 @@ def cmd_inspect(a):
         src = m["source"]
         print(f"Molt '{m.get('name')}' ({m['format']}), created {m.get('created')}")
         print(f"  source: {src['project_path']}  [{src.get('path_style')}, {src.get('os')}]")
-        pin = m.get("git")
+        home = m.get("home")
+        if home and home.get("project_path") != src["project_path"]:
+            print(f"  home project: {home['project_path']}  [{home.get('os')}]  (this agent was visiting from there)")
+        pin = (home or {}).get("git") or m.get("git")
         if pin:
             print(f"  git: {pin['commit']} on {pin.get('branch')} ({pin.get('remote') or 'no remote'}), "
                   f"{pin.get('uncommitted_changes', 0)} uncommitted change(s), committed {pin.get('commit_date')}")
