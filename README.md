@@ -55,8 +55,8 @@ The same works with another developer: send them the zip, and send theirs back.
 The skills are plain folders. Copy both into your Claude Code skills folder:
 
 ```
-git clone <this repo's URL>
-cp -r <repo>/skills/agent-molt <repo>/skills/agent-unmolt ~/.claude/skills/
+git clone https://github.com/slackbeard/claude-molt-skill.git
+cp -r claude-molt-skill/skills/agent-molt claude-molt-skill/skills/agent-unmolt ~/.claude/skills/
 ```
 
 On Windows, the folder is `%USERPROFILE%\.claude\skills\`. If you set `CLAUDE_CONFIG_DIR`, use its `skills/`
