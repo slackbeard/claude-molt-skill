@@ -4,10 +4,7 @@ Send a Claude Code agent somewhere else to work: another machine, a Docker conta
 It takes everything it knows about your project, but not the project itself. When it's done, it comes back,
 and your agent at home merges what it learned.
 
-> **Made with Claude Code.** This project was written by Claude, Anthropic's AI, working as Claude Code
-> agents: the scripts, the skills, this README and the animation. A human, [slackbeard](https://github.com/slackbeard),
-> set the direction, made the design decisions and tested it. Fittingly, the work was passed between agents
-> using these molt skills.
+> **Written by Claude Code**, directed by a human. Fittingly, the work was passed between agents using these molt skills.
 
 <p align="center"><img src="assets/molt-journey.svg" alt="The home agent molts, wakes up in a container without the project, does the research, and molts again; the home agent merges the findings" width="800"></p>
 
