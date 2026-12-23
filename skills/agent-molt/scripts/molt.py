@@ -4,8 +4,16 @@
 Standard library only. Read-only on the source: it never modifies ~/.claude or the project.
 
     python3 molt.py [--project DIR] [--out DIR] [--sessions all|latest|ID[,ID...]] [--name NAME]
-                    [--handoff FILE] [--code-refs FILE] [--zip] [--config-dir DIR]
+                    [--handoff FILE] [--code-refs FILE] [--full] [--no-zip] [--config-dir DIR]
     python3 molt.py --index-only [--project DIR] [--sessions ...]   # print the referenced-file index
+
+Two kinds of molt:
+    knowledge (default)    the notes only: handoff, code references, memory. For sending to other
+                           machines, containers or people. No chat log, so it can't be resumed.
+    full (--full)          also the raw chat log, so `claude --resume` works at the destination. Keep it
+                           on your own machines: the log holds account IDs, paths and viewed images.
+
+By default it writes the folder and a .zip of it next to each other (--no-zip: folder only).
 
 Layout of the molt:
     AGENTS.md              self-unpacking instructions: start Claude Code in this folder
@@ -15,7 +23,7 @@ Layout of the molt:
     code-index.json        project files the agent read/edited/searched (from tool calls)
     manifest.json          format, source path/OS, git pin, sessions
     memory/                the project's memory folder, if any
-    sessions/<id>.jsonl    chat log; sessions/<id>/ sidecar (subagents, tool results, title)
+    sessions/<id>.jsonl    chat log; sessions/<id>/ sidecar (subagents, tool results, title); --full only
     skills/                copies of agent-molt and agent-unmolt, so the molt carries its own unpacker
 """
 import argparse
@@ -202,28 +210,36 @@ def agents_md(m):
                      "as a description of that version, not of the current code.")
     else:
         code_line = "No git pin was available; treat the code notes as a description of the code at molt time."
+    full = m.get("kind", "full") == "full"
+    holds = "its distilled knowledge, memory and chat log" if full else "its distilled knowledge and memory (no chat log)"
+    log_step = ("2. Don't read `sessions/*.jsonl` whole (it's large). Search it for specifics when the notes aren't enough.\n"
+                if full else "")
+    n = 3 if full else 2
+    resume = ("   2. **Resume the original session** in a project folder (full conversation, `claude --resume`). Ask for the\n"
+              "      folder, then run `python3 skills/agent-unmolt/scripts/unmolt.py install . --project <folder> [--new-id]`\n"
+              if full else "")
+    privacy = ("This folder contains private conversation data. Don't commit, upload or publish it." if full else
+               "This folder holds the agent's private notes. Don't commit or publish it unless the user says so.")
     return f"""# This folder is a Claude Code agent molt
 
 The agent **{m['name']}**, packed {m['created']} from `{m['source']['project_path']}` ({m['source']['os']}):
-its distilled knowledge, memory and chat log. Don't modify the files here.
+{holds}. Don't modify the files here.
 
 ## When you start in this folder
 
 1. Read `HANDOFF.md`, then `memory/` (start at `memory/MEMORY.md` if present), then
    `CODE-REFERENCES.md` and `code-index.json`. {code_line}
-2. Don't read `sessions/*.jsonl` whole (it's large). Search it for specifics when the notes aren't enough.
-3. Introduce yourself in one sentence, as this agent (from the handoff). Then let the user pick one option.
+{log_step}{n}. Introduce yourself in one sentence, as this agent (from the handoff). Then let the user pick one option.
    If you have a multiple-choice question tool (`AskUserQuestion` in Claude Code), use it. Otherwise list the
    options numbered, so the user can reply with a number:
    1. **Continue here** as this agent, working from the handoff and memory. Nothing to install.
-   2. **Resume the original session** in a project folder (full conversation, `claude --resume`). Ask for the
-      folder, then run `python3 skills/agent-unmolt/scripts/unmolt.py install . --project <folder> [--new-id]`
-   3. **Merge into another agent**: the user opens Claude Code in that agent's project and has it follow
+{resume}   {n}. **Merge into another agent**: the user opens Claude Code in that agent's project and has it follow
       `skills/agent-unmolt/SKILL.md`, mode B, pointing at this folder.
 
 ## Rules
 
-- This folder contains private conversation data. Don't commit, upload or publish it.
+- {privacy}
+- When you finish work here and the user wants your findings back, molt again (agent-molt in `skills/`).
 - On Windows, use `python` if `python3` isn't on PATH.
 - `skills/` holds copies of agent-molt and agent-unmolt. Install them only if the user asks: copy both into
   `~/.claude/skills/` (or `$CLAUDE_CONFIG_DIR/skills/`).
@@ -239,7 +255,9 @@ def main():
     ap.add_argument("--handoff", default=None, help="markdown file to include as HANDOFF.md")
     ap.add_argument("--code-refs", default=None, help="markdown file to include as CODE-REFERENCES.md")
     ap.add_argument("--index-only", action="store_true", help="print the referenced-file index and git pin, write nothing")
-    ap.add_argument("--zip", action="store_true", help="write <molt>.zip and remove the folder")
+    ap.add_argument("--full", action="store_true",
+                    help="include the raw chat log so the session can be resumed (keep on your own machines)")
+    ap.add_argument("--no-zip", action="store_true", help="write the folder only, no .zip next to it")
     ap.add_argument("--config-dir", default=None, help="Claude config dir (default: $CLAUDE_CONFIG_DIR or ~/.claude)")
     a = ap.parse_args()
 
@@ -277,14 +295,19 @@ def main():
     molt = out_root / f"molt-{name}-{stamp}"
     if molt.exists():
         sys.exit(f"{molt} already exists")
-    (molt / "sessions").mkdir(parents=True)
+    molt.mkdir(parents=True)
+    zpath = molt.with_suffix(".zip")
+    if not a.no_zip and zpath.exists():
+        sys.exit(f"{zpath} already exists")
 
     sessions = []
     for log in chosen:
-        shutil.copy2(log, molt / "sessions" / log.name)
-        side = log.with_suffix("")
-        if side.is_dir():
-            shutil.copytree(side, molt / "sessions" / side.name)
+        if a.full:
+            (molt / "sessions").mkdir(exist_ok=True)
+            shutil.copy2(log, molt / "sessions" / log.name)
+            side = log.with_suffix("")
+            if side.is_dir():
+                shutil.copytree(side, molt / "sessions" / side.name)
         sessions.append(session_info(log))
 
     mem = pdir / "memory"
@@ -313,6 +336,7 @@ def main():
         "source": {"project_path": project, "path_style": path_style(project), "os": platform.system(),
                    "project_dir_name": pdir.name},
         "git": pin,
+        "kind": "full" if a.full else "knowledge",
         "sessions": sessions,
         "memory": has_memory,
         "handoff": bool(a.handoff),
@@ -325,24 +349,25 @@ def main():
     (molt / "AGENTS.md").write_text(text, encoding="utf-8")
     (molt / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")  # Claude Code import; one source of truth
 
-    result = molt
-    if a.zip:
-        zpath = molt.with_suffix(".zip")
+    if not a.no_zip:
         with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
-            for p in molt.rglob("*"):
+            for p in sorted(molt.rglob("*")):
                 z.write(p, p.relative_to(molt.parent))
-        shutil.rmtree(molt)
-        result = zpath
 
     total = sum(s["bytes"] for s in sessions)
     inside = sum(1 for e in index if e["in_project"])
-    print(f"Molt written: {result}")
+    kind = "full, with chat log" if a.full else "knowledge only, no chat log"
+    print(f"Molt written ({kind}): {molt}")
+    if not a.no_zip:
+        print(f"  zip: {zpath}  ({zpath.stat().st_size / 1e6:.1f} MB). Send this. To self-unpack, extract it and")
+        print("       start Claude Code in the folder; agent-unmolt can read the zip directly.")
     print(f"  source: {project}  ({pdir.name})")
     print("  git: " + (f"{pin['commit'][:12]} on {pin.get('branch')}, {pin['uncommitted_changes']} uncommitted"
                        if pin else "not a git repo"))
     for s in sessions:
         print(f"  session {s['id']}  {s['title'] or '(untitled)'}  {s['lines']} lines")
-    print(f"  memory: {'yes' if has_memory else 'none'}; chat logs {total / 1e6:.1f} MB")
+    print(f"  memory: {'yes' if has_memory else 'none'}; chat logs "
+          + (f"{total / 1e6:.1f} MB" if a.full else "not included (use --full to include them)"))
     print(f"  code index: {inside} project files, {len(index) - inside} outside")
     print(f"  handoff: {'yes' if a.handoff else 'MISSING'}; code references: {'yes' if a.code_refs else 'MISSING'}")
     print(f"  bundled skills: {', '.join(bundled) or 'none'}")

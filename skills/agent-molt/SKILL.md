@@ -1,11 +1,16 @@
 ---
 name: agent-molt
-description: Pack this Claude Code agent (the project's chat logs, memory, a distilled HANDOFF.md briefing, and notes on the code it worked with) into a portable, self-unpacking "molt" folder or zip. Use it to resume the agent on another machine or path, move it out of a Docker container, or send it to visit another project and later report back. Use when the user asks to molt, pack up, export, back up, clone, or move this agent or session. Restore or merge with the agent-unmolt skill.
+description: Pack this Claude Code agent (a distilled HANDOFF.md briefing, notes on the code it worked with, its memory, and optionally its chat logs) into a portable, self-unpacking "molt" folder and zip. Use it to resume the agent on another machine or path, move it out of a Docker container, or send it to visit another project and later report back. Use when the user asks to molt, pack up, export, back up, clone, or move this agent or session. Restore or merge with the agent-unmolt skill.
 ---
 
 # agent-molt
 
-A molt is the agent's shell, left behind so the agent can move on. It holds:
+A molt is the agent's shell, left behind so the agent can move on. There are two kinds:
+
+- **Knowledge** (default): the notes only. Use it to send the agent to another machine, container or developer to work with what it knows about this project, without copying the project, and to bring its findings home. It can be merged but not resumed.
+- **Full** (`--full`): adds the raw chat log, so `claude --resume` works at the destination. Use it only to move or back up the agent on the user's own machines: the log holds account IDs, file paths and any images the agent viewed, and it's usually ~99% of the size.
+
+It holds:
 
 | File | Contents |
 | --- | --- |
@@ -14,7 +19,7 @@ A molt is the agent's shell, left behind so the agent can move on. It holds:
 | `code-index.json` | Project files you read, edited or searched, taken from the chat log's tool calls (automatic). |
 | `manifest.json` | Source path and OS, git pin (commit, branch, remote, uncommitted count), sessions. |
 | `memory/` | The project's auto-memory notes. |
-| `sessions/` | The raw chat log and its sidecar folder (enough for `claude --resume` elsewhere). |
+| `sessions/` | Full molts only: the raw chat log and its sidecar folder (enough for `claude --resume` elsewhere). |
 | `AGENTS.md` | Self-unpacking instructions: starting Claude Code inside the molt folder brings this agent up. `CLAUDE.md` only imports it (`@AGENTS.md`). |
 | `skills/` | Copies of agent-molt and agent-unmolt, so the destination doesn't need them installed. |
 
@@ -23,9 +28,8 @@ A molt is the agent's shell, left behind so the agent can move on. It holds:
 1. **Ask only what you can't infer:**
    - which sessions to include (default: the current/latest; `all` for every session in this project)
    - where to write the molt (default: the current folder; inside Docker, use a mounted volume)
-   - whether to zip it
 
-   State the purpose you assume: a full move (resume elsewhere) or a visit-and-report (HANDOFF.md matters most).
+   State the kind you assume: **knowledge** (visit and report back; the default, and the only kind for sending to other people) or **full** (resume this exact session elsewhere on the user's own machines).
 
 2. **Get the file index:**
    ```
@@ -50,20 +54,23 @@ A molt is the agent's shell, left behind so the agent can move on. It holds:
 
 5. **Pack it.** The script is read-only on `~/.claude` and the project:
    ```
-   python3 "<this skill's folder>/scripts/molt.py" --project . --out <dir> --handoff <HANDOFF.md> --code-refs <CODE-REFERENCES.md> [--sessions ...] [--zip]
+   python3 "<this skill's folder>/scripts/molt.py" --project . --out <dir> --handoff <HANDOFF.md> --code-refs <CODE-REFERENCES.md> [--sessions ...] [--full] [--no-zip]
    ```
+   It writes the molt folder and a `.zip` of it side by side. The zip is what travels; the folder is there to check. Use `--no-zip` only when the molt stays on this machine.
    It finds the data under `$CLAUDE_CONFIG_DIR` or `~/.claude`. If that fails, pass `--config-dir`. Delete your temp files afterwards.
 
-6. **Protect it.** The molt contains private conversation data, account IDs, and any images the agent viewed.
+6. **Protect it.** Every molt holds private notes; a full molt also holds the conversation, account IDs and any images the agent viewed.
    - If the output folder is inside a git repo, make sure it's ignored.
-   - Never upload or publish a molt.
+   - Never upload or publish a molt yourself. Sending it is the user's call.
 
-7. **Report:** the molt's path and size, its sessions, the git pin, and the next step:
-   - Docker: `docker cp <container>:<molt> .`
-   - Otherwise, open Claude Code in the molt folder (self-unpacking), or use agent-unmolt at the destination.
+7. **Report:** the zip's path and size, the kind, the git pin, and the next step:
+   - Docker: `docker cp <container>:<molt>.zip .`
+   - At the destination, extract the zip and start Claude Code in the folder (self-unpacking), or point agent-unmolt at the zip directly.
+
+   Molting is your last action in the session: the chat after it isn't in the molt. Put any final remarks in HANDOFF.md, then keep the report short.
 
 ## Caveats to tell the user
 
-- **Snapshot:** a molt of the *running* session can miss its last moments. Molting as the final step of a session is best.
+- **Snapshot:** a full molt of the *running* session misses everything after the pack step, so molt last.
 - **Docker:** a container's `~/.claude` disappears with the container unless it's on a volume, so molt before removing the container.
 - **Format:** Claude Code's storage format isn't a documented public format, so a future version may change it. The manifest records the source so problems can be diagnosed.

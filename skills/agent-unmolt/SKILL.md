@@ -27,7 +27,7 @@ Never assume the current code still matches the notes.
 
 ## Mode A: resume (the same agent continues here)
 
-Use this to move an agent to another machine or path, out of a Docker container, or to clone it.
+Use this to move an agent to another machine or path, out of a Docker container, or to clone it. It needs a **full** molt (`inspect` shows the kind); a knowledge-only molt has no chat log to resume, so use mode B.
 
 ```
 python3 "<skill folder>/scripts/unmolt.py" install <molt> --project <destination project folder> [--new-id]

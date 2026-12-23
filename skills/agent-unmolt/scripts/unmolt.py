@@ -135,6 +135,8 @@ def cmd_inspect(a):
                   f"{pin.get('uncommitted_changes', 0)} uncommitted change(s), committed {pin.get('commit_date')}")
         else:
             print("  git: none")
+        kind = m.get("kind", "full")
+        print(f"  kind: {kind}" + ("" if kind == "full" else " (no chat log; can be merged, not resumed)"))
         for s in m.get("sessions", []):
             print(f"  session {s['id']}  {s.get('title') or '(untitled)'}  {s.get('lines')} lines, last {s.get('last_timestamp')}")
         idx = molt / "code-index.json"
@@ -177,6 +179,9 @@ def cmd_install(a):
         label = re.sub(r"[^A-Za-z0-9_.-]", "-", m.get("name") or "molt")
         mapper = PathMapper(src["project_path"], src.get("path_style", "posix"), dest)
         logs = sorted((molt / "sessions").glob("*.jsonl"))
+        if not logs:
+            sys.exit("This molt has no chat log (a knowledge-only molt), so there is nothing to resume. "
+                     "Merge it instead (agent-unmolt mode B), or ask its owner for a --full molt.")
         id_map = {p.stem: str(uuid.uuid4()) for p in logs} if a.new_id else {}
 
         # Check everything before writing anything.
