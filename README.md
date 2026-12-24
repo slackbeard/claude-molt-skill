@@ -88,8 +88,8 @@ destination.
 - **Molt last.** A molt is a snapshot, so the agent's words after it aren't in it.
 - **Storage format.** Claude Code's chat log format isn't a documented public format, so a future version may
   change it. Knowledge molts and merges don't depend on it.
-- **Approximate file counts.** The "Files touched" table reads files out of shell commands, so its counts are
-  close, not exact.
+- **Approximate file use.** The "Files touched" table also reads file names out of shell commands, so a file
+  named in a command can show as edited or read when it wasn't.
 
 ## License
 

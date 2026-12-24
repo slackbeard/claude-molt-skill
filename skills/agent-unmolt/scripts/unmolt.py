@@ -154,12 +154,17 @@ def cmd_inspect(a):
         home = m.get("home")
         if home and home.get("project_path") != src["project_path"]:
             print(f"  home project: {home['project_path']}  [{home.get('os')}]  (this agent was visiting from there)")
-        pin = (home or {}).get("git") or m.get("git")
-        if pin:
-            print(f"  git: {pin['commit']} on {pin.get('branch')} ({pin.get('remote') or 'no remote'}), "
-                  f"{pin.get('uncommitted_changes', 0)} uncommitted change(s), committed {pin.get('commit_date')}")
-        else:
-            print("  git: none")
+        own = m.get("git") if m.get("visit_of") else None  # the visited folder's own repo: what the notes describe
+        home_pin = (home or {}).get("git")
+        pins = [("git", own or home_pin or m.get("git"))]
+        if own and home_pin and home_pin.get("commit") != own.get("commit"):
+            pins.append(("home git", home_pin))
+        for label, pin in pins:
+            if pin:
+                print(f"  {label}: {pin['commit']} on {pin.get('branch')} ({pin.get('remote') or 'no remote'}), "
+                      f"{pin.get('uncommitted_changes', 0)} uncommitted change(s), committed {pin.get('commit_date')}")
+            else:
+                print(f"  {label}: none")
         kind = m.get("kind", "full")
         print(f"  kind: {kind}" + ("" if kind == "full" else " (no chat log; can be merged, not resumed)"))
         for s in m.get("sessions", []):
@@ -285,4 +290,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="replace")  # Windows pipes default to cp1252
     main()

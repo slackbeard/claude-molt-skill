@@ -157,7 +157,7 @@ def is_shell(name):
 
 # Shell commands are parsed loosely: path-like tokens are resolved against the working folder and
 # kept only if they name a file inside the project. Each one counts as an edit, search or read
-# depending on the command around it. Works for bash and PowerShell alike; counts are approximate.
+# depending on the command around it. Works for bash and PowerShell alike; it's approximate.
 TOKEN = re.compile(r"[A-Za-z0-9_.~\-/\\:$%*?{}<>]+")
 WRITE = re.compile(r"\bsed\s+(?:-\w+\s+)*-i|\btee\b|\b(?:mv|cp|rm|touch|patch|truncate)\s|Set-Content|Out-File|"
                    r"Add-Content|Move-Item|Copy-Item|Remove-Item|Rename-Item|New-Item|write_text|write_bytes|"
@@ -295,15 +295,21 @@ def code_index(logs, project, outside=False):
 
 
 def files_table(index, limit=60, outside_limit=15, outside_label="Outside the project:"):
+    def use(e):
+        return "edited" if e["edits"] else "read" if e["reads"] else "searched"
+
+    def ranked(es):  # strongest use first (edited > read > searched), then most recently used
+        es = sorted(es, key=lambda e: e["last_used"] or "", reverse=True)
+        return sorted(es, key=lambda e: ("edited", "read", "searched").index(use(e)))
+
     def rows(es):
-        return ["| `{path}` | {edits} | {reads} | {searches} | {d} |".format(d=(e["last_used"] or "")[:10], **e)
-                for e in es]
-    head = ["| File | Edits | Reads | Searches | Last used |", "| --- | ---: | ---: | ---: | --- |"]
-    inside = [e for e in index if e["in_project"]]
-    outside = [e for e in index if not e["in_project"]]
+        return [f"| `{e['path']}` | {use(e)} | {(e['last_used'] or '')[:10]} |" for e in es]
+    head = ["| File | Use | Last used |", "| --- | --- | --- |"]
+    inside = ranked(e for e in index if e["in_project"])
+    outside = ranked(e for e in index if not e["in_project"])
     out = ["## Files touched", "",
-           "Built automatically from the chat log: tool calls, plus files named in shell commands "
-           "(those counts are approximate). Most-edited first.", ""]
+           "Built automatically from the chat log: tool calls, plus files named in shell commands (so the use is "
+           "approximate). Use is the strongest action on the file; edited first, then by last use.", ""]
     if inside:
         out += head + rows(inside[:limit])
         if len(inside) > limit:
@@ -325,17 +331,27 @@ def home_of(m):
                              "path_style": m["source"].get("path_style"), "git": m.get("git")}
 
 
+def repo_at(pin, path):
+    """'commit X (branch) of repo Y, plus N uncommitted change(s)'."""
+    repo = f"`{pin['remote']}`" if pin.get("remote") else f"the local repo at `{path}`"
+    dirty = f", plus {pin['uncommitted_changes']} uncommitted change(s)" if pin.get("uncommitted_changes") else ""
+    return f"commit `{pin['commit'][:12]}` ({pin.get('branch')}) of {repo}{dirty}"
+
+
 def agents_md(m):
     home = home_of(m)
-    pin = home.get("git")
+    own = m.get("git") if m.get("visit_of") else None  # a visitor folder with its own repo: the notes are about it
+    pin, path = (own, m["source"]["project_path"]) if own else (home.get("git"), home["project_path"])
     if pin:
-        repo = f"`{pin['remote']}`" if pin.get("remote") else f"the local repo at `{home['project_path']}`"
-        dirty = f", plus {pin['uncommitted_changes']} uncommitted change(s)" if pin.get("uncommitted_changes") else ""
-        code_line = (f"They describe the code at commit `{pin['commit'][:12]}` ({pin.get('branch')}) of {repo}{dirty}. "
+        code_line = (f"They describe the code at {repo_at(pin, path)}. "
                      "If you can reach that repo, check out the commit to see the real code; otherwise trust the notes "
                      "as a description of that version, not of the current code.")
     else:
-        code_line = (f"They describe the code of `{home['project_path']}` at molt time (it had no git commit to pin).")
+        code_line = (f"They describe the code of `{path}` at molt time (it had no git commit to pin).")
+    if own:
+        hp = home.get("git")
+        code_line += (f" The agent's home project is `{home['project_path']}`"
+                      + (f", at commit `{hp['commit'][:12]}` ({hp.get('branch')})" if hp else "") + ".")
     full = m.get("kind", "full") == "full"
     holds = "its distilled knowledge, memory and chat log" if full else "its distilled knowledge and memory (no chat log)"
     log_step = ("2. Don't read `sessions/*.jsonl` whole (it's large). Search it for specifics when the notes aren't enough.\n"
@@ -421,6 +437,8 @@ def main():
     origin = molt_origin(project)
     index = code_index(chosen, project, outside=bool(origin))
     pin = git_pin(project)
+    if origin and pin and Path(git(project, "rev-parse", "--show-toplevel") or "").resolve() != Path(project):
+        pin = None  # a visitor folder inside some other repo: that repo isn't what the notes describe
     if a.index_only:
         print(json.dumps({"git": pin, "files": index}, indent=2))
         return
@@ -504,7 +522,7 @@ def main():
         print(f"  zip: {zpath}  ({zpath.stat().st_size / 1e6:.1f} MB). Send this. To self-unpack, extract it and")
         print("       start Claude Code in the folder; agent-unmolt can read the zip directly.")
     print(f"  source: {project}  ({pdir.name})")
-    hp = manifest["home"]["git"]
+    hp = (pin if origin else None) or manifest["home"]["git"]
     if origin:
         print(f"  visit from: {manifest['home']['project_path']}")
     print("  git: " + (f"{hp['commit'][:12]} on {hp.get('branch')}, {hp['uncommitted_changes']} uncommitted"
@@ -526,4 +544,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="replace")  # Windows pipes default to cp1252
     main()

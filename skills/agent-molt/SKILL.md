@@ -15,7 +15,7 @@ It holds:
 | File | Contents |
 | --- | --- |
 | `HANDOFF.md` | A short, distilled briefing you write. Other agents read this to merge your knowledge. |
-| `CODE-REFERENCES.md` | Notes you write on the code behind your decisions, so the molt works without the source tree. The script appends a "Files touched" table: files you read, edited or searched, from tool calls and shell commands. |
+| `CODE-REFERENCES.md` | Notes you write on the code behind your decisions, so the molt works without the source tree. The script appends a "Files touched" table: each file you edited, read or searched (the strongest use), from tool calls and shell commands. |
 | `manifest.json` | Source path and OS, git pin (commit, branch, remote, uncommitted count), sessions. |
 | `memory/` | The project's auto-memory notes. |
 | `sessions/` | Full molts only: the raw chat log and its sidecar folder (enough for `claude --resume` elsewhere). |
